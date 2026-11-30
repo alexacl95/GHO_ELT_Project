@@ -18,7 +18,6 @@ DEFAULT_TIMEOUT = (5, 120)  # (connect seconds, read seconds)
 
 log = logging.getLogger(__name__)
 
-
 def build_session()-> requests.Session:
     """
     Description: Build a session with connection reuse and automatic retries on transient errors.
@@ -38,7 +37,6 @@ def build_session()-> requests.Session:
     )
     return session
 
-
 def _build_url(path: str, odata_filter: str | None = None) -> str:
     """ 
     Description: Build a URL for the GHO API endpoint with optional OData filter.
@@ -51,7 +49,6 @@ def _build_url(path: str, odata_filter: str | None = None) -> str:
     if odata_filter:
         url += "?" + urlencode({"$filter": odata_filter}, quote_via=quote)
     return url
-
 
 def fetch_rows(
     session: requests.Session,
@@ -100,6 +97,8 @@ def get_indicator_catalog(session: requests.Session, keyword: str | None = None)
     if keyword:
         kw = keyword.lower()
         catalog = [c for c in catalog if kw in c["IndicatorName"].lower()]
+    for item in catalog:
+            print(item["IndicatorCode"], "|", item["IndicatorName"])
     return catalog
 
 def download_indicators(

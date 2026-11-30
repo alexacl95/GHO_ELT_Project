@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from dags.datatransformation.gho_transform import CATALOG_SCHEMA, COUNTRY_SCHEMA
+from datatransformation.gho_transform import CATALOG_SCHEMA, COUNTRY_SCHEMA
 
 log = logging.getLogger(__name__)
 
