@@ -20,8 +20,8 @@ DATA_DIR = Path(os.environ.get("GHO_DATA_DIR", "/opt/airflow/data"))
 RAW_DIR = DATA_DIR / "raw"
 PROCESSED_DIR = DATA_DIR / "processed"          # dim_countries/, dim_indicators/, gho_indicators/
 FACTS_DIR = PROCESSED_DIR / "gho_indicators"    # facts only: this is what validate() reads
-INDICATOR = "life expectancy"                   # keyword used to select indicators
 START_DATE = pendulum.datetime(2026, 11, 3, tz="America/Bogota")
+INDICATOR = "life expectancy"                   # keyword used to select indicators
 
 
 # Default Args (task-level only; DAG-level settings go in DAG(...) below)
@@ -43,7 +43,7 @@ with DAG(
     dag_id="gho_extract",
     default_args=default_args,
     description="DAG to download GHO indicators and save the raw JSON snapshot",
-    schedule="0 10 * * *",          # Mondays 10:00 Bogota; WHO data changes slowly
+    schedule="0 10 * * *",          # Mondays 10:00 Bogota.
     catchup=False,
     tags=["gho", "extract"],
 ) as dag_extract:
