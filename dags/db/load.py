@@ -9,14 +9,17 @@ from pathlib import Path
 
 import psycopg
 import pyarrow.dataset as ds
+from airflow.exceptions import AirflowException
+from airflow.sdk import get_current_context, task
+from datatransformation.gho_transform import CATALOG_SCHEMA, COUNTRY_SCHEMA
 from psycopg.rows import dict_row
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from datatransformation.gho_transform import CATALOG_SCHEMA, COUNTRY_SCHEMA
-
 log = logging.getLogger(__name__)
 
+DATA_DIR = Path(os.environ.get("GHO_DATA_DIR", "/opt/airflow/data"))
+RAW_DIR = DATA_DIR / "raw"
 SCHEMA_FILE = Path(__file__).resolve().parent.parent / "db" / "schema.sql"
 PROCESSED_DIR = "data/processed/gho_indicators"
 BATCH_ROWS = 50_000
@@ -282,11 +285,8 @@ def build_core(cur) -> dict[str, int]:
         counts[name] = cur.rowcount
     return counts
 
-
-# ======================================================================
-# dwh: the two "tasks" (plain functions now, @task in Airflow later)
-# ======================================================================
-def staging_table(run_dir: Path) -> int:
+@task
+def staging_table() -> int:
     """Description: Raw run + Parquet -> staging. One transaction: all or nothing.
 
     Steps: 1 connect, 2 read side files, 3 create schemas/tables,
@@ -295,6 +295,7 @@ def staging_table(run_dir: Path) -> int:
     conn, cur = None, None
     try:
         conn, cur = get_conn_cursor()
+        run_dir = _resolve_run_dir()
         countries, catalog = load_data(run_dir)
         create_schema_and_tables(cur)
         truncate_staging(cur)
@@ -312,7 +313,7 @@ def staging_table(run_dir: Path) -> int:
         if conn and cur:
             close_conn_cursor(conn, cur)
 
-
+@task
 def core_table() -> dict[str, int]:
     """Description: staging -> core: transform, upsert, delete stale. One transaction."""
     conn, cur = None, None
@@ -331,3 +332,14 @@ def core_table() -> dict[str, int]:
     finally:
         if conn and cur:
             close_conn_cursor(conn, cur)
+
+def _resolve_run_dir() -> Path:
+    """Run folder sent by DAG 1 through conf; for manual runs, use the latest snapshot."""
+    conf = get_current_context()["dag_run"].conf or {}
+    if conf.get("run_dir"):
+        return Path(conf["run_dir"])
+    runs = sorted(p for p in RAW_DIR.glob("gho_*") if p.is_dir())
+    if not runs:
+        raise AirflowException(f"No run_dir in conf and no gho_* folder in {RAW_DIR}")
+    log.warning("No run_dir in conf; using the latest snapshot: %s", runs[-1])
+    return runs[-1]

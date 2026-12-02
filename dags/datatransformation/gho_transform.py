@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
+from airflow.sdk import get_current_context, task
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import (
@@ -15,6 +17,11 @@ from pyspark.sql.types import (
 )
 
 log = logging.getLogger(__name__)
+
+DATA_DIR = Path(os.environ.get("GHO_DATA_DIR", "/opt/airflow/data"))
+RAW_DIR = DATA_DIR / "raw"
+PROCESSED_DIR = DATA_DIR / "processed"          # dim_countries/, dim_indicators/, gho_indicators/
+FACTS_DIR = PROCESSED_DIR / "gho_indicators"    # facts only: this is what validate() reads
 
 # Description: These are the fields we need. Spark ignores everything else in the JSON.
 ROW_SCHEMA = StructType([
@@ -167,3 +174,24 @@ def write_parquet(df: DataFrame, out_dir: Path) -> None:
         .partitionBy("indicator_code")
         .parquet(str(out_dir))
     )
+
+@task
+def transform_data(facts_dir: Path) -> None:
+    """Raw JSON -> three Parquet datasets with PySpark (local mode).
+
+    run_dir is taken from dag_run.conf['run_dir'], passed by gho_extract's TriggerDagRunOperator.
+    """
+    from db.load import read_catalog, write_dimensions
+
+    run_dir = Path(get_current_context()["dag_run"].conf["run_dir"])
+    spark = build_spark()
+    try:
+        countries = read_countries(spark, run_dir)
+        catalog = read_catalog(spark, run_dir)
+        write_dimensions(countries, catalog, facts_dir.parent)  # PROCESSED_DIR
+        cleaned = clean(read_raw(spark, run_dir), countries)
+        write_parquet(cleaned, facts_dir)
+    finally:
+        spark.stop()
+
+

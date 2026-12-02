@@ -1,6 +1,7 @@
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.dataset as ds
+from airflow.sdk import task
 
 EXPECTED = {
     "indicator_code": pa.string(),   # comes from the hive partition folder name
@@ -17,6 +18,7 @@ EXPECTED = {
 }
 
 
+@task
 def validate(path: str = "data/processed/gho_indicators") -> None:
     """Check schema, row counts and unmatched country codes of the processed facts."""
     dataset = ds.dataset(path, format="parquet", partitioning="hive")    
