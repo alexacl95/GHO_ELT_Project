@@ -8,6 +8,8 @@ from pyspark.sql import SparkSession
 # Works from any directory (tests/, ., /opt/airflow, etc.)
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
+# DAG code imports modules as `db.load`, `api.gho_client`, etc. (dags/ is the import root in Airflow)
+sys.path.insert(0, str(project_root / "dags"))
 
 
 @pytest.fixture(scope="session")
