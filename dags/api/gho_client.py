@@ -10,14 +10,17 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 import requests
+from airflow.exceptions import AirflowException
+from airflow.sdk import get_current_context, task
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 BASE_URL = "https://ghoapi.azureedge.net/api"
 DEFAULT_TIMEOUT = (5, 120)  # (connect seconds, read seconds)
+DATA_DIR = Path(os.environ.get("GHO_DATA_DIR", "/opt/airflow/data"))
+RAW_DIR = DATA_DIR / "raw"
 
 log = logging.getLogger(__name__)
-
 
 def build_session()-> requests.Session:
     """
@@ -38,7 +41,6 @@ def build_session()-> requests.Session:
     )
     return session
 
-
 def _build_url(path: str, odata_filter: str | None = None) -> str:
     """ 
     Description: Build a URL for the GHO API endpoint with optional OData filter.
@@ -51,7 +53,6 @@ def _build_url(path: str, odata_filter: str | None = None) -> str:
     if odata_filter:
         url += "?" + urlencode({"$filter": odata_filter}, quote_via=quote)
     return url
-
 
 def fetch_rows(
     session: requests.Session,
@@ -100,6 +101,8 @@ def get_indicator_catalog(session: requests.Session, keyword: str | None = None)
     if keyword:
         kw = keyword.lower()
         catalog = [c for c in catalog if kw in c["IndicatorName"].lower()]
+    for item in catalog:
+            print(item["IndicatorCode"], "|", item["IndicatorName"])
     return catalog
 
 def download_indicators(
@@ -234,3 +237,58 @@ def get_countries(session: requests.Session) -> list[dict]:
         }
         for r in rows
     ]
+
+@task
+def download_indicators_api(indicator: str) -> dict:
+    """Download selected indicators from WHO API.
+    
+    Returns dict of {code: {"source_url": str, "rows": list[dict]}}
+    Raises AirflowException if no matching indicators or all downloads fail.
+    """
+    session = build_session()
+    
+    # Get full catalog; filter by keyword
+    full_catalog = get_indicator_catalog(session)
+    keyword = indicator.lower()
+    selected = [c for c in full_catalog if keyword in c["IndicatorName"].lower()]
+    if not selected:
+        raise AirflowException(f"No indicators match {indicator!r}")
+    log.info("Downloading %s indicators matching %r", len(selected), indicator)
+
+    # Download selected indicators
+    results, failures = download_indicators(session, [c["IndicatorCode"] for c in selected])
+
+    if failures:
+        log.warning("%s indicators failed: %s", len(failures), failures)
+        if not results:
+            raise AirflowException(f"All {len(failures)} downloads failed")
+    
+    return results
+
+
+@task
+def save_snapshot(results: dict) -> str:
+    """Save downloaded indicators and reference data to disk.
+    
+    Takes results from download_indicators task.
+    Returns run folder path as string (for XCom to downstream DAG).
+    """
+
+    run_date = _run_date(get_current_context())
+    session = build_session()
+    
+    # Get reference data
+    full_catalog = get_indicator_catalog(session)
+    countries = get_countries(session)
+    
+    # Save everything
+    run_dir = save_raw_data(results, RAW_DIR, run_date=run_date)
+    save_reference_data(run_dir, full_catalog, countries)
+    
+    log.info("Snapshot saved to %s", run_dir)
+    return str(run_dir)
+
+def _run_date(context):
+    """Date of this run. Manual runs in Airflow 3 may have no logical_date."""
+    ts = context.get("logical_date") or context["dag_run"].run_after
+    return ts.date()
